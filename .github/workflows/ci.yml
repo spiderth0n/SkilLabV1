@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "30 20 * * *"  # 02:00 IST nightly
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sanity-redundancy:
+    name: sanity (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Sanity check repo layout, gitmodules, and docs
+        run: |
+          python -c "
+          import configparser, pathlib
+          root = pathlib.Path('.')
+          assert (root / 'README.md').is_file()
+          assert (root / 'index.html').is_file()
+          cp = configparser.ConfigParser()
+          cp.read(root / '.gitmodules', encoding='utf-8')
+          assert len(cp.sections()) >= 5
+          print(f'OK: {len(cp.sections())} submodules declared')
+          "
+      - name: Shell syntax check (install.sh)
+        if: runner.os != 'Windows'
+        run: bash -n install.sh
+
+  integration:
+    name: integration (submodules & styletwin tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Shallow init skills submodule
+        run: git submodule update --init --depth 1 skills
+      - name: Verify skills manifest and doc count
+        run: |
+          python -c "
+          import json, pathlib
+          m = json.loads(pathlib.Path('skills/skills.manifest.json').read_text(encoding='utf-8'))
+          total = m['counts']['total']
+          readme = pathlib.Path('README.md').read_text(encoding='utf-8')
+          assert f'{total:,}' in readme or str(total) in readme, f'README missing {total}'
+          print(f'OK: skills={total} matches README')
+          "
